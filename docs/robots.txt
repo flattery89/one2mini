@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://flattery89.github.io/one2mini/sitemap.xml
