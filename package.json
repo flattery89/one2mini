@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "name": "one2mini",
+  "description": "One2Mini: Destinee's sticker shop, kids' books and brand website. Runs the same pinned harnery engine and local fixes as High Command.",
+  "scripts": {
+    "postinstall": "bin/patch-harnery"
+  },
+  "dependencies": {
+    "harnery": "0.40.0"
+  }
+}

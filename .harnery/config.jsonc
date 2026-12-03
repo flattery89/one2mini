@@ -1,0 +1,8 @@
+{
+  // Workflow children ride the logged-in (subscription) adapter auth; this pin
+  // scrubs API-key vars from child envs so runs can never bill per-token rates.
+  // Key-only hosts (CI): set false, or HARNERY_WORKFLOW_SUBSCRIPTION_ONLY=0.
+  "workflow": { "subscriptionOnly": true },
+  // Host CLI bin name, surfaced in agent-facing prompts + nudges.
+  "binName": "high-command"
+}

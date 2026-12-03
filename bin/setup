@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# One-command setup for a Mac that just cloned this repo.
+#
+# Installs the coordination engine, puts the `high-command` command on PATH, and
+# wires this checkout's Claude Code hooks to wherever the engine landed on THIS
+# machine. Safe to re-run; every step is idempotent.
+#
+#   bin/setup
+#
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN_DIR="$HOME/.local/bin"
+
+say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+ok()  { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+die() { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
+
+say "Checking prerequisites"
+command -v node >/dev/null 2>&1 || die "Node isn't installed. Install Node first, then re-run this."
+command -v npm  >/dev/null 2>&1 || die "npm isn't installed. Install Node first, then re-run this."
+command -v git  >/dev/null 2>&1 || die "git isn't installed."
+ok "node $(node --version)"
+ok "npm $(npm --version)"
+
+say "Installing the coordination engine"
+# The engine version is pinned in package.json and installed into this repo's
+# node_modules, so every machine runs the same harnery and the local fixes
+# under tools/harnery-patches/ are applied by the postinstall step. Nothing
+# here depends on a global harnery. To upgrade: change the pin in
+# package.json, re-run this script, and read what bin/patch-harnery reports.
+(cd "$REPO_ROOT" && npm install --no-audit --no-fund >/dev/null)
+[ -f "$REPO_ROOT/node_modules/harnery/package.json" ] || die "npm install did not produce node_modules/harnery"
+ok "harnery $("$REPO_ROOT/bin/high-command" --version) installed in the repo"
+
+say "Checking local engine fixes"
+"$REPO_ROOT/bin/patch-harnery" --check || die "an engine patch is missing or no longer fits; see above"
+
+say "Checking the 'high-command' command"
+# The command on PATH belongs to the High Command project and reports on
+# whichever project folder it is run from, so it is only linked here when no
+# other project has provided it.
+mkdir -p "$BIN_DIR"
+if [ -e "$BIN_DIR/high-command" ]; then ok "already on PATH, left alone"
+else ln -sf "$REPO_ROOT/bin/high-command" "$BIN_DIR/high-command"; ok "linked $BIN_DIR/high-command"; fi
+
+say "Wiring this checkout"
+# Generates .claude/settings.json (hooks pointed at this repo's engine copy by
+# project-relative path), creates .harnery/, and splices the doctrine into
+# AGENTS.md.
+"$REPO_ROOT/bin/high-command" init
+# High Command's own hook: agents inside T3 Code rename their thread to their
+# session name. init keeps hook entries it didn't write, so this survives it.
+node "$REPO_ROOT/tools/t3-thread-title/hook.js" install "$REPO_ROOT/.claude/settings.json"
+ok "T3 Code thread titles wired"
+
+say "Verifying"
+"$REPO_ROOT/bin/high-command" doctor || true
+
+say "Done"
+printf '  Open this folder in Claude Code and start a session.\n'
+printf '  Check it took with:  high-command agents status\n\n'

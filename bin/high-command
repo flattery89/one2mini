@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+"use strict";
+/**
+ * high-command — High Command's branded face on the harnery engine.
+ *
+ * harnery ships its whole command tree through a public composition point,
+ * `createHarneryProgram({ binName })`. Calling it with our own name gives us
+ * every harnery command under `high-command`, and — because `init` renders the
+ * agent-facing instructions using that same name — keeps the generated docs
+ * saying `high-command` instead of `harn`.
+ *
+ * The engine is a pinned dependency of this repo (package.json), installed to
+ * node_modules/harnery by bin/setup and patched on install by bin/patch-harnery.
+ * That copy is what runs: its version and its local fixes are owned here, and
+ * `high-command init` wires the Claude Code hooks to it by project-relative
+ * path. A global `harn` on PATH is only the fallback for a machine that has
+ * not run setup yet.
+ */
+
+const { realpathSync, existsSync } = require("node:fs");
+const { delimiter, dirname, join } = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+/** Locate the installed harnery package, or null if it isn't there. */
+function findHarneryRoot() {
+  // An explicit override wins, for unusual installs.
+  const override = process.env.HARNERY_ROOT;
+  if (override && existsSync(join(override, "dist", "commander.js"))) {
+    return override;
+  }
+
+  // The repo's own copy: the engine this project pins and patches.
+  const local = join(__dirname, "..", "node_modules", "harnery");
+  if (existsSync(join(local, "dist", "commander.js"))) return local;
+
+  // Otherwise follow `harn` on PATH back to <package>/bin/harn -> <package>.
+  for (const dir of (process.env.PATH || "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, "harn");
+    if (!existsSync(candidate)) continue;
+    try {
+      const root = dirname(dirname(realpathSync(candidate)));
+      if (existsSync(join(root, "dist", "commander.js"))) return root;
+    } catch {
+      // Unreadable PATH entry; keep looking.
+    }
+  }
+  return null;
+}
+
+(async () => {
+  const root = findHarneryRoot();
+  if (!root) {
+    console.error("high-command: the harnery engine isn't installed on this machine.");
+    console.error("Run the project's setup script, or: npm install -g harnery");
+    process.exit(1);
+  }
+
+  const commanderUrl = pathToFileURL(join(root, "dist", "commander.js")).href;
+  const { createHarneryProgram } = await import(commanderUrl);
+
+  const program = createHarneryProgram({ binName: "high-command" });
+  await program.parseAsync(process.argv);
+})().catch((err) => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+});

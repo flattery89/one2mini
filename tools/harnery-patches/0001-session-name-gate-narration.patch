@@ -1,0 +1,370 @@
+--- a/src/core/hooks/resolve/transcript.ts
++++ b/src/core/hooks/resolve/transcript.ts
+@@ -132,7 +132,10 @@
+ export type SessionNameDisplayInspection =
+   | { state: "present" }
+   | { state: "absent" }
+-  | { state: "unavailable"; reason: "missing_transcript" | "transcript_not_ready" };
++  | {
++      state: "unavailable";
++      reason: "missing_transcript" | "transcript_not_ready" | "reply_text_redacted";
++    };
+ 
+ /**
+  * Inspect the ordered post-mint reply without conflating a malformed display
+@@ -152,20 +155,25 @@
+   if (!text) return { state: "unavailable", reason: "transcript_not_ready" };
+   let sawMintResult = false;
+   let awaitingReply = false;
++  // Outcome of the reply to the LATEST mint. `suggest-name` opens a fresh
++  // verification boundary, so an older mint's failed reply must not keep
++  // denying tools after a newer boundary was answered in an unreadable way.
++  let latestReply: "absent" | "redacted" | undefined;
+   for (const line of text.split("\n")) {
+     const row = parseTranscriptRow(line);
+     if (!row) continue;
+     if (toolResponseMintedSessionName(row, name)) {
+       sawMintResult = true;
+       awaitingReply = true;
++      latestReply = undefined;
+       continue;
+     }
+     if (!awaitingReply) continue;
+-    const assistantText = assistantTextFromRow(row);
+-    if (assistantText !== null) {
+-      if (startsWithBlock(assistantText, name)) return { state: "present" };
+-      awaitingReply = false;
+-    }
++    const reply = assistantReplyFromRow(row);
++    if (reply === null) continue;
++    if (reply.text !== undefined && startsWithBlock(reply.text, name)) return { state: "present" };
++    awaitingReply = false;
++    latestReply = reply.redacted ? "redacted" : "absent";
+   }
+   // Some adapter transcripts persist assistant messages and tool requests but
+   // omit tool-result rows entirely. A readable file with no mint result cannot
+@@ -176,6 +184,15 @@
+   if (!sawMintResult || awaitingReply) {
+     return { state: "unavailable", reason: "transcript_not_ready" };
+   }
++  // Claude Code 2.1.270 (desktop app) persists the model's user-visible
++  // pre-tool narration as a `thinking` block with its text stripped. The
++  // operator saw the reply; the transcript cannot show what it said. That is
++  // unreadable evidence, not a missing display. Verified 2026-09-15 against
++  // two live desktop-app transcripts where every post-mint reply was a
++  // redacted narration block and the gate denied all tools for the session.
++  if (latestReply === "redacted") {
++    return { state: "unavailable", reason: "reply_text_redacted" };
++  }
+   return { state: "absent" };
+ }
+ 
+@@ -207,9 +224,76 @@
+     return typeof row === "object" && row !== null ? (row as Record<string, unknown>) : null;
+   } catch {
+     return null;
++  }
++}
++
++/**
++ * What the post-mint reply row shows. `null` means the row is not a reply at
++ * all: a non-assistant row, or an assistant row holding only thinking blocks
++ * (Claude Code writes each content block as its own JSONL row, so the text
++ * that follows a thinking block lands on the NEXT row and must stay
++ * discoverable). `redacted` means the row is user-visible narration whose
++ * text the harness stripped before persisting, so nothing can be matched
++ * against it. Otherwise `text` is the visible reply text, possibly empty for
++ * a tool-only row.
++ */
++function assistantReplyFromRow(
++  row: Record<string, unknown>,
++): { text?: string; redacted?: true } | null {
++  if (row.type !== "assistant") {
++    const text = assistantTextFromRow(row);
++    return text === null ? null : { text };
++  }
++  const message = objectValue(row.message);
++  const content = message?.content;
++  if (typeof content === "string") return { text: content };
++  if (!Array.isArray(content)) return { text: "" };
++  let sawVisible = false;
++  let redactedNarration = false;
++  const parts: string[] = [];
++  for (const block of content) {
++    const value = objectValue(block);
++    if (!value) continue;
++    if (value.type === "thinking") {
++      if (!isNarrationBlock(value)) continue;
++      sawVisible = true;
++      if (typeof value.thinking === "string" && value.thinking.length > 0) {
++        parts.push(value.thinking);
++      } else {
++        redactedNarration = true;
++      }
++      continue;
++    }
++    if (value.type === "redacted_thinking") continue;
++    sawVisible = true;
++    if (value.type === "text" && typeof value.text === "string") parts.push(value.text);
+   }
++  if (!sawVisible) return null;
++  if (redactedNarration && parts.length === 0) return { redacted: true };
++  return { text: parts.join("\n") };
+ }
+ 
++/**
++ * Claude Code carries the block kind inside the signed envelope of a thinking
++ * block: base64 of a small protobuf whose label field reads `thinking` or
++ * `narration`. Narration is the reply text the operator sees before a tool
++ * call; ordinary thinking is never shown. Decode only the short prefix that
++ * holds the label. Any decode failure reads as ordinary thinking, which is
++ * the pre-existing behavior.
++ */
++const NARRATION_LABEL = Buffer.from([0x42, 0x09, ...Buffer.from("narration", "utf8")]);
++
++function isNarrationBlock(block: Record<string, unknown>): boolean {
++  const signature = block.signature;
++  if (typeof signature !== "string" || signature.length < 24) return false;
++  try {
++    const head = Buffer.from(signature.slice(0, 64), "base64");
++    return head.indexOf(NARRATION_LABEL) >= 0;
++  } catch {
++    return false;
++  }
++}
++
+ /** null means this row is not an assistant message; an empty string is one with no text. */
+ function assistantTextFromRow(row: Record<string, unknown>): string | null {
+   if (row.type === "assistant") {
+--- a/src/core/hooks/session-name-presence.ts
++++ b/src/core/hooks/session-name-presence.ts
+@@ -25,6 +25,7 @@
+ import { sessionNameDisplayAcceptedNames } from "../agents/session-name-display.ts";
+ import { stampSessionNameSeen } from "../agents/state/heartbeat-writer.ts";
+ import { readLiveCoordinationRow } from "../agents/state/live-coordination-view.ts";
++import type { SessionNameDisplayInspection } from "./resolve/transcript.ts";
+ 
+ export interface SessionNamePresence {
+   session_name_present?: boolean;
+@@ -34,7 +35,7 @@
+ export function sessionNamePresence(
+   coordRoot: string,
+   instanceId: string,
+-  scanAssistantText: (name: string) => boolean,
++  scanAssistantText: (name: string) => boolean | SessionNameDisplayInspection,
+ ): SessionNamePresence {
+   try {
+     const row = readLiveCoordinationRow(coordRoot, instanceId);
+@@ -45,10 +46,21 @@
+     }
+     // A display of the title Harnery last asked for counts here too, so Stop
+     // and the PreToolUse gate cannot disagree about the same reply.
+-    const present = sessionNameDisplayAcceptedNames(row).some((candidate) =>
+-      scanAssistantText(candidate),
+-    );
++    let present = false;
++    let readable = false;
++    for (const candidate of sessionNameDisplayAcceptedNames(row)) {
++      const result = scanAssistantText(candidate);
++      const state = typeof result === "boolean" ? (result ? "present" : "absent") : result.state;
++      if (state === "present") present = true;
++      if (state !== "unavailable") readable = true;
++    }
+     if (present) stampSessionNameSeen(coordRoot, instanceId, name);
++    // The PreToolUse gate fails open when the transcript cannot show the
++    // reply (missing file, unflushed rows, or Claude Code's redacted
++    // narration blocks). Reporting `present: false` here would let the Stop
++    // rule block on the same unreadable evidence, so omit the observation
++    // instead: no evidence, not evidence of absence.
++    if (!present && !readable) return {};
+     return { session_name_present: present, session_name_present_for: name };
+   } catch {
+     return {};
+--- a/src/core/hooks/cli.ts
++++ b/src/core/hooks/cli.ts
+@@ -130,7 +130,6 @@
+ import {
+   inspectSessionNameDisplayImmediately,
+   scanAssistantStatusBoxPresent,
+-  scanSessionNameDisplayedImmediately,
+   scanStatusBoxPresent,
+   scanTranscriptRuntime,
+ } from "./resolve/transcript.ts";
+@@ -471,7 +470,7 @@
+         // exists (the stop-hook.session_name verdict reads it per turn); the
+         // transcript scan itself stops once the name has been sighted.
+         ...sessionNamePresence(ctx.coordRoot, ctx.instanceId, (name) =>
+-          scanSessionNameDisplayedImmediately(
++          inspectSessionNameDisplayImmediately(
+             // Codex stops carry no transcript_path; discover the rollout by
+             // session id so the naming ritual can verify and stamp there too.
+             p?.transcript_path ??
+--- a/dist/core/hooks/resolve/transcript.js
++++ b/dist/core/hooks/resolve/transcript.js
+@@ -136,6 +136,10 @@
+         return { state: "unavailable", reason: "transcript_not_ready" };
+     let sawMintResult = false;
+     let awaitingReply = false;
++    // Outcome of the reply to the LATEST mint. `suggest-name` opens a fresh
++    // verification boundary, so an older mint's failed reply must not keep
++    // denying tools after a newer boundary was answered in an unreadable way.
++    let latestReply;
+     for (const line of text.split("\n")) {
+         const row = parseTranscriptRow(line);
+         if (!row)
+@@ -143,26 +147,29 @@
+         if (toolResponseMintedSessionName(row, name)) {
+             sawMintResult = true;
+             awaitingReply = true;
++            latestReply = undefined;
+             continue;
+         }
+         if (!awaitingReply)
+             continue;
+-        const assistantText = assistantTextFromRow(row);
+-        if (assistantText !== null) {
+-            if (startsWithBlock(assistantText, name))
+-                return { state: "present" };
+-            awaitingReply = false;
+-        }
++        const reply = assistantReplyFromRow(row);
++        if (reply === null)
++            continue;
++        if (reply.text !== undefined && startsWithBlock(reply.text, name))
++            return { state: "present" };
++        awaitingReply = false;
++        latestReply = reply.redacted ? "redacted" : "absent";
+     }
+-    // Some adapter transcripts persist assistant messages and tool requests but
+-    // omit tool-result rows entirely. A readable file with no mint result cannot
+-    // establish the ordered verification boundary, so it is unavailable evidence
+-    // rather than proof that the agent displayed the title incorrectly. Only a
+-    // transcript that contains the mint followed by a non-matching assistant
+-    // reply can safely deny the next tool.
+     if (!sawMintResult || awaitingReply) {
+         return { state: "unavailable", reason: "transcript_not_ready" };
+     }
++    // Claude Code 2.1.270 (desktop app) persists the model's user-visible
++    // pre-tool narration as a `thinking` block with its text stripped. The
++    // operator saw the reply; the transcript cannot show what it said. That is
++    // unreadable evidence, not a missing display.
++    if (latestReply === "redacted") {
++        return { state: "unavailable", reason: "reply_text_redacted" };
++    }
+     return { state: "absent" };
+ }
+ /**
+@@ -191,8 +198,75 @@
+         return typeof row === "object" && row !== null ? row : null;
+     }
+     catch {
++        return null;
++    }
++}
++/**
++ * What the post-mint reply row shows. `null`: not a reply (non-assistant row,
++ * or an assistant row holding only thinking blocks). `redacted`: user-visible
++ * narration whose text the harness stripped before persisting. Otherwise
++ * `text` is the visible reply text, possibly empty for a tool-only row.
++ */
++function assistantReplyFromRow(row) {
++    if (row.type !== "assistant") {
++        const text = assistantTextFromRow(row);
++        return text === null ? null : { text };
++    }
++    const message = objectValue(row.message);
++    const content = message?.content;
++    if (typeof content === "string")
++        return { text: content };
++    if (!Array.isArray(content))
++        return { text: "" };
++    let sawVisible = false;
++    let redactedNarration = false;
++    const parts = [];
++    for (const block of content) {
++        const value = objectValue(block);
++        if (!value)
++            continue;
++        if (value.type === "thinking") {
++            if (!isNarrationBlock(value))
++                continue;
++            sawVisible = true;
++            if (typeof value.thinking === "string" && value.thinking.length > 0) {
++                parts.push(value.thinking);
++            }
++            else {
++                redactedNarration = true;
++            }
++            continue;
++        }
++        if (value.type === "redacted_thinking")
++            continue;
++        sawVisible = true;
++        if (value.type === "text" && typeof value.text === "string")
++            parts.push(value.text);
++    }
++    if (!sawVisible)
+         return null;
++    if (redactedNarration && parts.length === 0)
++        return { redacted: true };
++    return { text: parts.join("\n") };
++}
++/**
++ * Claude Code carries the block kind inside the signed envelope of a thinking
++ * block: base64 of a small protobuf whose label field reads `thinking` or
++ * `narration`. Narration is the reply text the operator sees before a tool
++ * call; ordinary thinking is never shown.
++ */
++const NARRATION_LABEL = Buffer.from([0x42, 0x09, ...Buffer.from("narration", "utf8")]);
++function isNarrationBlock(block) {
++    const signature = block.signature;
++    if (typeof signature !== "string" || signature.length < 24)
++        return false;
++    try {
++        const head = Buffer.from(signature.slice(0, 64), "base64");
++        return head.indexOf(NARRATION_LABEL) >= 0;
+     }
++    catch {
++        return false;
++    }
+ }
+ /** null means this row is not an assistant message; an empty string is one with no text. */
+ function assistantTextFromRow(row) {
+--- a/dist/core/hooks/session-name-presence.js
++++ b/dist/core/hooks/session-name-presence.js
+@@ -35,9 +35,23 @@
+         }
+         // A display of the title Harnery last asked for counts here too, so Stop
+         // and the PreToolUse gate cannot disagree about the same reply.
+-        const present = sessionNameDisplayAcceptedNames(row).some((candidate) => scanAssistantText(candidate));
++        let present = false;
++        let readable = false;
++        for (const candidate of sessionNameDisplayAcceptedNames(row)) {
++            const result = scanAssistantText(candidate);
++            const state = typeof result === "boolean" ? (result ? "present" : "absent") : result.state;
++            if (state === "present")
++                present = true;
++            if (state !== "unavailable")
++                readable = true;
++        }
+         if (present)
+             stampSessionNameSeen(coordRoot, instanceId, name);
++        // Unreadable reply text (missing file, unflushed rows, redacted
++        // narration) is no evidence, not evidence of absence: omit it so the
++        // Stop rule fails open the same way the PreToolUse gate does.
++        if (!present && !readable)
++            return {};
+         return { session_name_present: present, session_name_present_for: name };
+     }
+     catch {
+--- a/dist/core/hooks/cli.js
++++ b/dist/core/hooks/cli.js
+@@ -343,7 +343,7 @@
+                 // and which name that refers to. Reported on every stop while a name
+                 // exists (the stop-hook.session_name verdict reads it per turn); the
+                 // transcript scan itself stops once the name has been sighted.
+-                ...sessionNamePresence(ctx.coordRoot, ctx.instanceId, (name) => scanSessionNameDisplayedImmediately(
++                ...sessionNamePresence(ctx.coordRoot, ctx.instanceId, (name) => inspectSessionNameDisplayImmediately(
+                 // Codex stops carry no transcript_path; discover the rollout by
+                 // session id so the naming ritual can verify and stamp there too.
+                 p?.transcript_path ??

@@ -1,0 +1,2 @@
+# .harnery/ is machine-local harnery runtime state (entry managed by init)
+.harnery/

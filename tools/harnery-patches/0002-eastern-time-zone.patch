@@ -1,0 +1,106 @@
+--- a/dist/commands/agents.js
++++ b/dist/commands/agents.js
+@@ -1230,7 +1230,7 @@
+         minute: "2-digit",
+         timeZoneName: "short",
+         hour12: true,
+-        timeZone: "America/Chicago",
++        timeZone: "America/New_York",
+     }).format(d);
+ }
+ function cursorEnvSessionId() {
+@@ -2049,7 +2049,7 @@
+         minute: "2-digit",
+         timeZoneName: "short",
+         hour12: true,
+-        timeZone: "America/Chicago",
++        timeZone: "America/New_York",
+     }).format(d);
+ }
+ function formatAge(secs) {
+--- a/dist/commands/eml.js
++++ b/dist/commands/eml.js
+@@ -390,7 +390,7 @@
+         hour: "numeric",
+         minute: "2-digit",
+         hour12: true,
+-        timeZone: "America/Chicago",
++        timeZone: "America/New_York",
+     });
+ }
+ function formatSize(bytes) {
+--- a/dist/core/journal/index.js
++++ b/dist/core/journal/index.js
+@@ -59,7 +59,7 @@
+     minute: "2-digit",
+     timeZoneName: "short",
+     hour12: true,
+-    timeZone: "America/Chicago",
++    timeZone: "America/New_York",
+ });
+ /** Format `Date` as `2026-05-15 1:48 AM CDT`, what we write into the file. */
+ export function formatChicago(d = new Date()) {
+--- a/dist/lib/context/index.js
++++ b/dist/lib/context/index.js
+@@ -253,7 +253,7 @@
+     minute: "2-digit",
+     timeZoneName: "short",
+     hour12: true,
+-    timeZone: "America/Chicago",
++    timeZone: "America/New_York",
+ });
+ function formatChicago(d) {
+     return CHICAGO_FORMATTER.format(d);
+--- a/src/commands/agents.ts
++++ b/src/commands/agents.ts
+@@ -1739,7 +1739,7 @@
+     minute: "2-digit",
+     timeZoneName: "short",
+     hour12: true,
+-    timeZone: "America/Chicago",
++    timeZone: "America/New_York",
+   }).format(d);
+ }
+ 
+@@ -2683,7 +2683,7 @@
+     minute: "2-digit",
+     timeZoneName: "short",
+     hour12: true,
+-    timeZone: "America/Chicago",
++    timeZone: "America/New_York",
+   }).format(d);
+ }
+ 
+--- a/src/commands/eml.ts
++++ b/src/commands/eml.ts
+@@ -475,7 +475,7 @@
+     hour: "numeric",
+     minute: "2-digit",
+     hour12: true,
+-    timeZone: "America/Chicago",
++    timeZone: "America/New_York",
+   });
+ }
+ 
+--- a/src/core/journal/index.ts
++++ b/src/core/journal/index.ts
+@@ -111,7 +111,7 @@
+   minute: "2-digit",
+   timeZoneName: "short",
+   hour12: true,
+-  timeZone: "America/Chicago",
++  timeZone: "America/New_York",
+ });
+ 
+ /** Format `Date` as `2026-05-15 1:48 AM CDT`, what we write into the file. */
+--- a/src/lib/context/index.ts
++++ b/src/lib/context/index.ts
+@@ -364,7 +364,7 @@
+   minute: "2-digit",
+   timeZoneName: "short",
+   hour12: true,
+-  timeZone: "America/Chicago",
++  timeZone: "America/New_York",
+ });
+ 
+ function formatChicago(d: Date): string {

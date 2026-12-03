@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+#
+# Apply High Command's local fixes to the globally installed harnery engine.
+#
+# Each file in tools/harnery-patches/ is a unified diff against the harnery
+# package root (the directory `harn` resolves to). Patches are applied with
+# `patch -p1`; one that is already applied is skipped, one that no longer fits
+# (a harnery upgrade changed the code) is reported so it can be re-cut or
+# retired. Safe to re-run at any time; bin/setup runs it after the install.
+#
+#   bin/patch-harnery            apply anything missing
+#   bin/patch-harnery --check    report only, change nothing (exit 2 if any is missing)
+#
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PATCH_DIR="$REPO_ROOT/tools/harnery-patches"
+CHECK=0
+[ "${1:-}" = "--check" ] && CHECK=1
+
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
+
+# The repo's own copy (npm install) is the engine everything here runs; the
+# global `harn` is only a fallback for a machine that has not run bin/setup.
+if [ -f "$REPO_ROOT/node_modules/harnery/package.json" ]; then
+  ENGINE="$REPO_ROOT/node_modules/harnery"
+else
+  command -v harn >/dev/null 2>&1 || die "harnery is not installed; run bin/setup first."
+  HARN_BIN="$(command -v harn)"
+  HARN_BIN="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$HARN_BIN")"
+  ENGINE="$(dirname "$(dirname "$HARN_BIN")")"
+  [ -f "$ENGINE/package.json" ] || die "could not locate the harnery package root from $HARN_BIN"
+fi
+VERSION="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$ENGINE/package.json")"
+
+shopt -s nullglob
+patches=("$PATCH_DIR"/*.patch)
+[ ${#patches[@]} -gt 0 ] || { ok "no engine patches to apply"; exit 0; }
+
+missing=0
+for p in "${patches[@]}"; do
+  name="$(basename "$p")"
+  if patch -d "$ENGINE" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1; then
+    ok "$name already applied (harnery $VERSION at $ENGINE)"
+  elif patch -d "$ENGINE" -p1 -N -s -f --dry-run < "$p" >/dev/null 2>&1; then
+    if [ $CHECK -eq 1 ]; then
+      warn "$name is NOT applied to harnery $VERSION"
+      missing=1
+    else
+      patch -d "$ENGINE" -p1 -N -s -f < "$p" >/dev/null
+      ok "$name applied to harnery $VERSION"
+    fi
+  else
+    warn "$name does not fit harnery $VERSION — the upstream code changed; re-cut or retire this patch"
+    missing=1
+  fi
+done
+
+[ $missing -eq 0 ] || exit 2

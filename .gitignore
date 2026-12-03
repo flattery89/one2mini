@@ -1,2 +1,9 @@
+# Original full-size photos stay out of the repo.
 source/
+
+# Claude Code's hook wiring is per-machine; bin/setup generates it.
+.claude/settings.json
+.claude/settings.local.json
+
 .DS_Store
+node_modules/
