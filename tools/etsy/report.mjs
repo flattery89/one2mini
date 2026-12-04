@@ -1,8 +1,10 @@
 // Weekly / monthly / quarterly Etsy shop reports, ready to email.
 //
 //   node tools/etsy/report.mjs --due        # whatever is due today (Mon = weekly, 1st = monthly,
-//                                           #   Jan/Apr/Jul/Oct 1st = quarterly); [] if nothing
-//   node tools/etsy/report.mjs weekly       # force one: weekly | monthly | quarterly
+//                                           #   Jan/Apr/Jul/Oct 1st = quarterly, Jan 1st = yearly
+//                                           #   "Wrapped"); [] if nothing
+//   node tools/etsy/report.mjs weekly       # force one: weekly | monthly | quarterly | yearly
+//   node tools/etsy/report.mjs yearly --preview   # Wrapped for this year so far
 //
 // Prints a JSON array of { period, subject, text, html }. Each report covers the
 // last *complete* period and compares it with the one before. All dates are
@@ -10,6 +12,7 @@
 
 process.env.TZ = 'America/New_York';
 import { etsyGet, etsyGetAll, shopId } from './lib.mjs';
+import { buildWrapped } from './wrapped.mjs';
 
 const arg = process.argv[2];
 const today = new Date();
@@ -20,6 +23,7 @@ function due(d) {
   if (d.getDay() === 1) out.push('weekly');
   if (d.getDate() === 1) out.push('monthly');
   if (d.getDate() === 1 && d.getMonth() % 3 === 0) out.push('quarterly');
+  if (d.getDate() === 1 && d.getMonth() === 0) out.push('yearly');
   return out;
 }
 
@@ -134,6 +138,16 @@ ${cur.top.length ? `<ol style="margin:0;padding-left:20px">${cur.top.map(([t, v]
   return { period, subject, text, html };
 }
 
+// Year in review ("Wrapped"): last complete calendar year, or with --preview the
+// current year so far (through yesterday).
+function yearly(id) {
+  const preview = process.argv.includes('--preview');
+  const year = today.getFullYear() - (preview ? 0 : 1);
+  const start = new Date(year, 0, 1);
+  const end = preview ? today : new Date(year + 1, 0, 1);
+  return buildWrapped(id, { start, end, prevStart: new Date(year - 1, 0, 1), year, preview });
+}
+
 const periods = arg === '--due' ? due(today) : [arg ?? 'weekly'];
 if (!periods.length) {
   console.log('[]');
@@ -141,6 +155,6 @@ if (!periods.length) {
   const id = await shopId();
   const shop = await etsyGet(`/shops/${id}`);
   const out = [];
-  for (const p of periods) out.push(await build(p, shop, id));
+  for (const p of periods) out.push(p === 'yearly' ? await yearly(id) : await build(p, shop, id));
   console.log(JSON.stringify(out, null, 2));
 }
