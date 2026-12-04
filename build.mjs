@@ -281,7 +281,7 @@ for (const p of products) {
         <div><dt>Care</dt><dd>Water resistant. Hand wash only.</dd></div>
       </dl>
       ${p.note ? `<p class="fine">${esc(p.note)}</p>` : ''}
-      <p class="fine">Checkout is handled by Etsy. Orders ship in 1 to 2 business weeks. <a href="${root}faq/">Shipping details</a></p>
+      <p class="fine">Checkout is handled by Etsy. Orders ship in 1 to 2 business days. <a href="${root}faq/">Shipping details</a></p>
     </div>
   </div>
 </div></section>
@@ -419,7 +419,7 @@ add('contact/', (root) => ({
 const faqs = [
   ['How do I buy a sticker?', 'Every sticker page has a Buy on Etsy button. Checkout, payment and order tracking all happen safely through Etsy.'],
   ['How do I buy the Otttis book?', 'The book is sold through Amazon, which handles shipping and returns.'],
-  ['How long until my order ships?', 'Stickers are made to order and ship in 1 to 2 business weeks. Rush shipping is available on request, so send a message before you order.'],
+  ['How long until my order ships?', 'Stickers are made to order and ship in 1 to 2 business days. Rush shipping is available on request, so send a message before you order.'],
   ['What does shipping cost?', 'Your shipping cost is shown at Etsy checkout before you pay.'],
   ['Will I get tracking?', 'Orders of $35 or more include tracking. Smaller orders ship by USPS without tracking. If you would like tracking, just send a message.'],
   ['Are the stickers waterproof?', 'They are water resistant, not waterproof. They are great on bottles and laptops, but please hand wash and keep them out of the dishwasher, standing water and long days in the sun.'],
