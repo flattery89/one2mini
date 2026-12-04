@@ -242,6 +242,21 @@ work into a single commit at the end, and don't ask permission first.
 
 Never force-push.
 
+### Two machines
+
+This project is checked out on two Macs: Joe's Mac Studio and Destinee's Mac
+mini ("Claude's Mac mini"). Both push to the same GitHub repo, and agents on
+one machine cannot see agents on the other.
+
+- Before you change anything, run `git pull --rebase`.
+- Commit and push each change as soon as it is done. Don't sit on local work.
+- If a push is rejected, pull with `--rebase`, resolve, and push again. Never
+  force-push.
+- The Mac mini has no `high-command`. Agents there skip the coordination
+  steps (set-task, status box, journal, lifecycle) and follow everything else.
+- On the Mac mini, commits are signed "One2Mini Mac mini", never with
+  Destinee's name. The repo is public.
+
 ### Time
 
 All times in America/New_York, 12-hour with AM/PM. Never UTC, never 24-hour.
